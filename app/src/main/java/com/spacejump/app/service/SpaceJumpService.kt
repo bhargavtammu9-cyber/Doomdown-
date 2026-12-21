@@ -311,10 +311,13 @@ class SpaceJumpService : AccessibilityService() {
         SessionBus.add("Session stopped")
     }
 
-    private fun online(): Boolean {
-        val manager = getSystemService(ConnectivityManager::class.java) ?: return true
-        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    /** Best guess whether there is internet. When Android won't say, assume yes and let the request try. */
+    private fun online(): Boolean = try {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
+        manager == null || (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+    } catch (e: Exception) {
+        true
     }
 
     private fun startForegroundNotice(wake: Boolean, phrase: String) {
