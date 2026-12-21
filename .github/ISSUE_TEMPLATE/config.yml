@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/ManiraM-1/spacejump/discussions
+    about: Questions about setup or usage go in Discussions.
+  - name: Report a security problem
+    url: https://github.com/ManiraM-1/spacejump/security/advisories/new
+    about: Please report security problems privately, not as an issue.

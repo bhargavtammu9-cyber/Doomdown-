@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an idea for SpaceJump
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe what you're trying to do, and what gets in the way today.
+      placeholder: I'd like to give commands in Telugu.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could SpaceJump help?
+      description: Your idea for how it could work. Optional.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Similar apps, screenshots, links. Optional.

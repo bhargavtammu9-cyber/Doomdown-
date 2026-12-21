@@ -1,0 +1,268 @@
+package com.spacejump.app.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.spacejump.app.R
+import com.spacejump.app.agent.Phase
+import com.spacejump.app.data.AppSettings
+import com.spacejump.app.data.SecretStore
+import com.spacejump.app.service.SessionBus
+import com.spacejump.app.service.SpaceJumpService
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var settings: AppSettings
+    private lateinit var secrets: SecretStore
+
+    private lateinit var idleGroup: View
+    private lateinit var liveGroup: View
+    private lateinit var tipsGroup: View
+    private lateinit var setupCard: View
+    private lateinit var setupTitle: TextView
+    private lateinit var setupDetail: TextView
+    private lateinit var statusLabel: TextView
+    private lateinit var statusDetail: TextView
+    private lateinit var timeline: LinearLayout
+    private lateinit var timelineEmpty: View
+    private lateinit var talk: TextView
+    private lateinit var haloOuter: View
+    private lateinit var haloInner: View
+    private lateinit var modelsLine: TextView
+    private lateinit var handsFree: com.google.android.material.materialswitch.MaterialSwitch
+    /** Set while the switch is being updated from code, so it doesn't count as a tap. */
+    private var syncing = false
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    private var startWake = false
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { start(startWake) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // The launch theme shows the DOOMDOWN logo while the app starts; switch to the normal one.
+        setTheme(R.style.Theme_SpaceJump)
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        settings = AppSettings(this)
+        secrets = SecretStore(this)
+
+        idleGroup = findViewById(R.id.idle_group)
+        liveGroup = findViewById(R.id.live_group)
+        tipsGroup = findViewById(R.id.tips_group)
+        setupCard = findViewById(R.id.setup_card)
+        setupTitle = findViewById(R.id.setup_title)
+        setupDetail = findViewById(R.id.setup_detail)
+        statusLabel = findViewById(R.id.status_label)
+        statusDetail = findViewById(R.id.status_detail)
+        timeline = findViewById(R.id.timeline)
+        timelineEmpty = findViewById(R.id.timeline_empty)
+        talk = findViewById(R.id.talk)
+        haloOuter = findViewById(R.id.halo_outer)
+        haloInner = findViewById(R.id.halo_inner)
+        modelsLine = findViewById(R.id.models_line)
+        handsFree = findViewById(R.id.hands_free)
+        handsFree.setOnCheckedChangeListener { _, on -> if (!syncing) onHandsFree(on) }
+
+        findViewById<ImageButton>(R.id.settings).setOnClickListener { openSettings() }
+        setupCard.setOnClickListener { openSettings() }
+        talk.setOnClickListener { onTalk() }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { SessionBus.running.collect { refresh() } }
+                launch { SessionBus.serviceConnected.collect { refresh() } }
+                launch {
+                    SessionBus.status.collect { s ->
+                        statusLabel.text = if (s.countdown != null) "${s.label} in ${s.countdown}" else s.label
+                        statusDetail.text = s.detail
+                        statusDetail.visibility = if (s.detail.isEmpty()) View.GONE else View.VISIBLE
+                        statusLabel.setTextColor(
+                            ContextCompat.getColor(
+                                this@MainActivity,
+                                when (s.phase) {
+                                    Phase.ERROR -> R.color.error
+                                    Phase.CONFIRMING -> R.color.amber
+                                    else -> R.color.text_primary
+                                }
+                            )
+                        )
+                    }
+                }
+                launch { SessionBus.timeline.collect { renderTimeline(it) } }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
+
+    private fun onHandsFree(on: Boolean) {
+        if (!on) {
+            settings.wakeMode = false
+            SpaceJumpService.instance?.takeIf { it.handsFree }?.stopSession()
+            refresh()
+            return
+        }
+        // A tap-to-talk session is replaced by a hands-free one.
+        SpaceJumpService.instance?.takeIf { SessionBus.running.value && !it.handsFree }?.stopSession()
+        if (!begin(wake = true)) refresh()
+    }
+
+    private fun onTalk() {
+        if (SessionBus.running.value) {
+            settings.wakeMode = false
+            SpaceJumpService.instance?.stopSession()
+            return
+        }
+        begin(wake = false)
+    }
+
+    /** Checks setup, then starts a session. False when it couldn't start yet. */
+    private fun begin(wake: Boolean): Boolean {
+        val missing = Setup.missing(this, secrets)
+        if (missing.isNotEmpty()) {
+            Toast.makeText(this, "Finish setup first: ${missing.first()}", Toast.LENGTH_SHORT).show()
+            openSettings()
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            // The notification is how the user always sees that the microphone is on.
+            startWake = wake
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return true
+        }
+        return start(wake)
+    }
+
+    private fun start(wake: Boolean): Boolean {
+        val service = SpaceJumpService.instance ?: run { openSettings(); return false }
+        if (!Setup.keySaved(secrets)) {
+            Toast.makeText(this, "No OpenRouter key: only built-in commands (open apps, scroll, back, home) will work", Toast.LENGTH_LONG).show()
+        }
+        val problem = service.startSession(wake)
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+            refresh()
+            return false
+        }
+        settings.wakeMode = wake
+        if (!wake) moveTaskToBack(true)
+        refresh()
+        return true
+    }
+
+    private fun refresh() {
+        if (!::talk.isInitialized) return
+        val running = SessionBus.running.value
+        val missing = Setup.missing(this, secrets)
+
+        idleGroup.visibility = if (running) View.GONE else View.VISIBLE
+        liveGroup.visibility = if (running) View.VISIBLE else View.GONE
+        tipsGroup.visibility = if (running) View.GONE else View.VISIBLE
+        haloOuter.visibility = if (running) View.INVISIBLE else View.VISIBLE
+        haloInner.visibility = if (running) View.INVISIBLE else View.VISIBLE
+
+        syncing = true
+        handsFree.isChecked = running && SpaceJumpService.instance?.handsFree == true
+        syncing = false
+
+        talk.text = if (running) "Stop" else "Talk"
+        talk.setBackgroundResource(if (running) R.drawable.bg_talk_stop else R.drawable.bg_talk)
+        talk.setTextColor(ContextCompat.getColor(this, if (running) R.color.stop_text else R.color.bg))
+
+        if (missing.isEmpty() || running) {
+            setupCard.visibility = View.GONE
+        } else {
+            setupCard.visibility = View.VISIBLE
+            setupTitle.text = "Finish setup · ${Setup.TOTAL - missing.size} of ${Setup.TOTAL} done"
+            setupDetail.text = "Next: ${missing.first()}"
+        }
+
+        val backup = settings.fallbackModel
+        modelsLine.text = Names.model(settings.primaryModel) +
+            if (backup.isNotBlank() && backup != settings.primaryModel) "  ·  backup ${Names.model(backup)}" else ""
+    }
+
+    private fun renderTimeline(steps: List<Pair<String, String>>) {
+        timeline.removeAllViews()
+        timelineEmpty.visibility = if (steps.isEmpty()) View.VISIBLE else View.GONE
+        steps.takeLast(8).forEachIndexed { i, (what, detail) ->
+            val last = i == steps.takeLast(8).size - 1
+            timeline.addView(stepRow(what, detail, last))
+        }
+    }
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun stepRow(what: String, detail: String, last: Boolean): View {
+        val color = when (what) {
+            "Heard" -> R.color.text_muted
+            "Problem", "Refused" -> R.color.error
+            "Your turn" -> R.color.amber
+            "Done", "Answered" -> R.color.text_primary
+            else -> R.color.lime
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val rail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(dp(14), LinearLayout.LayoutParams.MATCH_PARENT)
+        }
+        rail.addView(View(this).apply {
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_voice)?.mutate()
+            backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, color)
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { topMargin = dp(6) }
+        })
+        if (!last) {
+            rail.addView(View(this).apply {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.surface_line))
+                layoutParams = LinearLayout.LayoutParams(dp(2), 0, 1f).apply { topMargin = dp(4) }
+            })
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) }
+            setPadding(0, 0, 0, dp(18))
+        }
+        texts.addView(TextView(this).apply {
+            text = what
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 14f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            layoutParams = LinearLayout.LayoutParams(dp(92), LinearLayout.LayoutParams.WRAP_CONTENT)
+        })
+        texts.addView(TextView(this).apply {
+            text = detail
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(rail)
+        row.addView(texts)
+        return row
+    }
+}

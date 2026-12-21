@@ -1,0 +1,55 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! The more of this you fill in, the faster it can be fixed.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you say, what did you expect, and what did SpaceJump do instead?
+      placeholder: I said "open the calculator and work out 25 times 4", the calculator opened, then it tapped the wrong keys.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: SpaceJump build
+      description: The number in the APK's file name, such as SpaceJump-4.apk → 4
+      placeholder: "4"
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: Samsung Galaxy A54
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      description: Settings → About phone → Android version
+      placeholder: "14"
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: AI model
+      description: The main model set in the app
+      placeholder: deepseek/deepseek-v4.1-flash-1214
+  - type: textarea
+    id: log
+    attributes:
+      label: Session log
+      description: Open SpaceJump, scroll to the Session log, long-press to select and copy it, and paste it here. Remove anything private first.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
+      description: Optional. You can drag images in here.

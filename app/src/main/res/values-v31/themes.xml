@@ -1,0 +1,8 @@
+<resources>
+    <!-- Android 12+ system splash screen: the DOOMDOWN logo on black. -->
+    <style name="Theme.SpaceJump.Launch" parent="Theme.SpaceJump">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#000000</item>
+    </style>
+</resources>
