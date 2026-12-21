@@ -4,13 +4,13 @@ enum class QuickCommand {
     STOP, HOME, BACK, SCROLL_DOWN, SCROLL_UP, CLOSE_ALL, CLOSE_APP, WAIT, RESUME, NO, QUIET, TALK;
 
     companion object {
-        private val fillers = setOf("please", "hey", "ok", "okay", "now", "just", "um", "uh", "spacejump", "doomdown", "bro", "ప్లీజ్", "చెయ్యి", "చేయి", "చేయండి", "cheyyi", "cheyi", "chey")
+        private val fillers = setOf("please", "hey", "ok", "okay", "now", "just", "um", "uh", "spacejump", "doomdown", "bro", "ప్లీజ్", "చెయ్యి", "చేయి", "చేయండి", "cheyyi", "cheyi", "chey", "cheyandi", "vellu", "velli", "vellandi", "po", "ki", "ku", "వెళ్ళు", "వెళ్ళండి", "కి", "కు")
         private val phrases = mapOf(
             STOP to setOf("ఆపు", "ఆపండి", "ఆపేయ్", "ఆపెయ్", "రద్దు", "aapu", "aapandi", "stop", "stop it", "cancel", "cancel that", "never mind", "nevermind", "abort", "enough"),
             HOME to setOf("హోమ్", "హోమ్ స్క్రీన్", "హోమ్ కి వెళ్ళు", "home", "go home", "home screen", "go to home", "go to the home screen"),
-            BACK to setOf("వెనక్కి", "వెనక్కు", "వెనక్కి వెళ్ళు", "బ్యాక్", "venakki", "back", "go back"),
-            SCROLL_DOWN to setOf("కిందకి", "కిందికి", "కిందకు", "స్క్రోల్ డౌన్", "scroll down", "scroll", "down"),
-            SCROLL_UP to setOf("పైకి", "పైకు", "స్క్రోల్ అప్", "scroll up", "up"),
+            BACK to setOf("venakki", "venaki", "వెనక్కి", "వెనక్కు", "వెనక్కి వెళ్ళు", "బ్యాక్", "venakki", "back", "go back"),
+            SCROLL_DOWN to setOf("kindaki", "kindiki", "కిందకి", "కిందికి", "కిందకు", "స్క్రోల్ డౌన్", "scroll down", "scroll", "down"),
+            SCROLL_UP to setOf("paiki", "పైకి", "పైకు", "స్క్రోల్ అప్", "scroll up", "up"),
             CLOSE_ALL to setOf(
                 "close everything", "close all", "close all apps", "close all the apps", "close the apps",
                 "clear everything", "clear all", "clear all apps", "clear all the apps", "close all windows",

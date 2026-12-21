@@ -2,6 +2,9 @@
     <style name="Theme.SpaceJump" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/lime</item>
         <item name="colorOnPrimary">@color/bg</item>
+        <item name="colorPrimaryContainer">@color/lime_dim</item>
+        <item name="colorSecondary">@color/lime</item>
+        <item name="colorOutline">@color/surface_line</item>
         <item name="colorSurface">@color/surface</item>
         <item name="android:colorBackground">@color/bg</item>
         <item name="android:windowBackground">@color/bg</item>
@@ -11,6 +14,22 @@
     </style>
     <style name="Theme.SpaceJump.Launch" parent="Theme.SpaceJump">
         <item name="android:windowBackground">@drawable/splash_window</item>
+    </style>
+    <style name="Section">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:layout_marginTop">26dp</item>
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:textColor">@color/lime</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.14</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="RowGroup">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
     </style>
     <style name="Label">
         <item name="android:textColor">@color/text_faint</item>

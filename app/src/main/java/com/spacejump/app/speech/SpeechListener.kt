@@ -37,13 +37,28 @@ class SpeechListener(
      * so audio heard while waiting for the wake phrase stays on the phone.
      */
     private val preferOffline: Boolean = false,
+    /** Listening can't go on (no permission, or the recognizer keeps failing): the session should pause. */
+    private val onGiveUp: (String) -> Unit = {},
+    /** Every recognizer error code, for diagnosing what the phone does with the screen off. */
+    private val onErrorCode: (Int) -> Unit = {},
 ) {
+    /** The recognizer's confidence in the last finished sentence, 0 to 1, or -1 when it didn't say. */
+    var lastConfidence: Float = -1f
+        private set
     /** App names and command words the recognizer is asked to expect (Android 13 and newer). */
     var bias: List<String> = emptyList()
 
-    private companion object {
+    companion object {
         const val VOICE_EVERY_MS = 700L
         const val RESTART_MS = 50L
+        const val STALL_MS = 20_000L
+        const val WATCH_EVERY_MS = 5_000L
+        /** After this many failures in a row, stop trying instead of looping forever. */
+        const val MAX_FAILURES = 12
+        const val MAX_BACKOFF_MS = 8_000L
+
+        /** How long to wait before listening again after [failures] real failures in a row. */
+        fun backoffMs(failures: Int): Long = if (failures <= 1) 400L else minOf(MAX_BACKOFF_MS, 400L shl (failures - 1).coerceAtMost(5))
     }
 
     /** What SpaceJump is saying right now, or null when it is quiet. */
@@ -59,6 +74,28 @@ class SpeechListener(
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    /** Separate from [handler], whose callbacks are cleared on every restart. */
+    private val watchdog = Handler(Looper.getMainLooper())
+    private var lastCallbackAt = 0L
+    /** Real failures in a row (silence doesn't count); restarts back off as this grows. */
+    private var failures = 0
+
+    private fun alive() {
+        lastCallbackAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** Some recognizers stop calling back without an error. Start again if it has gone quiet. */
+    private val watch = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (android.os.SystemClock.elapsedRealtime() - lastCallbackAt > STALL_MS) {
+                onNote("The speech recognizer stopped responding, so I restarted it")
+                alive()
+                restart(RESTART_MS, recreate = true)
+            }
+            watchdog.postDelayed(this, WATCH_EVERY_MS)
+        }
+    }
     private var recognizer: SpeechRecognizer? = null
     private var running = false
     private var heardInSentence = false
@@ -94,13 +131,17 @@ class SpeechListener(
             mode = ListenMode.Mode.OFFLINE
             offlineSince = android.os.SystemClock.elapsedRealtime()
         }
+        failures = 0
+        alive()
         create()
         listen()
+        watchdog.postDelayed(watch, WATCH_EVERY_MS)
     }
 
     fun stop() {
         running = false
         handler.removeCallbacksAndMessages(null)
+        watchdog.removeCallbacksAndMessages(null)
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
@@ -161,15 +202,20 @@ class SpeechListener(
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = voice()
+        override fun onReadyForSpeech(params: Bundle?) = alive()
+        override fun onBeginningOfSpeech() {
+            alive()
+            voice()
+        }
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) = alive()
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onPartialResults(partialResults: Bundle?) {
+            alive()
+            failures = 0
             val text = firstResult(partialResults)
             if (text.isNotBlank() && !ownVoice(text)) {
                 heardInSentence = true
@@ -178,6 +224,10 @@ class SpeechListener(
         }
 
         override fun onResults(results: Bundle?) {
+            alive()
+            failures = 0
+            lastConfidence = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                ?.takeIf { scores -> scores.any { it > 0f } }?.firstOrNull() ?: -1f
             val guesses = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val text = if (guesses.size > 1) choose(guesses) else firstResult(results)
             val echo = text.isNotBlank() && ownVoice(text)
@@ -192,6 +242,8 @@ class SpeechListener(
         }
 
         override fun onError(error: Int) {
+            alive()
+            onErrorCode(error)
             if (heardInSentence && speaking == null) onFinal("", emptyList())
             heardInSentence = false
             if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -207,17 +259,27 @@ class SpeechListener(
                 return
             }
             when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(RESTART_MS, recreate = false)
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> restart(400, recreate = true)
+                // Silence: the microphone works, so listen again straight away.
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    failures = 0
+                    restart(RESTART_MS, recreate = false)
+                }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    onProblem("Microphone permission is missing")
                     stop()
+                    onGiveUp("Microphone permission is missing")
                 }
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
-                    onProblem("Speech recognition needs the network right now")
-                    restart(1500, recreate = true)
+                else -> {
+                    failures++
+                    if (failures >= MAX_FAILURES) {
+                        stop()
+                        onGiveUp("The speech recognizer keeps failing (error $error)")
+                        return
+                    }
+                    if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error == SpeechRecognizer.ERROR_SERVER) {
+                        onProblem("Speech recognition needs the network right now")
+                    }
+                    restart(backoffMs(failures), recreate = true)
                 }
-                else -> restart(500, recreate = true)
             }
         }
     }

@@ -49,12 +49,12 @@ class StatusOverlay(
         if (root != null) return
         icon = ImageView(context).apply {
             setImageResource(R.drawable.ic_voice)
-            background = shape("#B6F24A", null, 0, oval = true)
+            background = shape("#2AF82A", null, 0, oval = true)
             setPadding(dp(7), dp(7), dp(7), dp(7))
         }
-        label = text(15f, "#F2F3FA", bold = true)
-        detail = text(12f, "#8A8DAA", bold = false)
-        heard = text(12f, "#A3A7C2", bold = false)
+        label = text(15f, "#F4F7F4", bold = true)
+        detail = text(12f, "#9AA89C", bold = false)
+        heard = text(12f, "#B7C4B9", bold = false)
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(label)
@@ -97,6 +97,11 @@ class StatusOverlay(
         updateHeard("")
     }
 
+    /** Keeps the pill but shows or hides it, so it appears only while something is happening. */
+    fun setShown(shown: Boolean) {
+        root?.visibility = if (shown) View.VISIBLE else View.GONE
+    }
+
     fun hide() {
         root?.let { wm.removeView(it) }
         root = null
@@ -115,19 +120,19 @@ class StatusOverlay(
             button.setTextColor(color("#1E1A10"))
             button.background = shape("#FFD54F", null, 18)
         } else {
-            pill.background = shape("#F214162B", "#25284A", 30)
+            pill.background = shape("#F20B110C", "#1F3A22", 30)
             icon.visibility = View.VISIBLE
             label.text = status.label
             label.setTextColor(
                 color(
                     when (status.phase) {
                         Phase.ERROR -> "#FF8A8A"
-                        Phase.DONE -> "#B6F24A"
-                        else -> "#F2F3FA"
+                        Phase.DONE -> "#2AF82A"
+                        else -> "#F4F7F4"
                     }
                 )
             )
-            detail.setTextColor(color("#8A8DAA"))
+            detail.setTextColor(color("#9AA89C"))
             button.text = "Stop"
             button.setTextColor(color("#FF8A8A"))
             button.background = shape("#2A1620", null, 18)

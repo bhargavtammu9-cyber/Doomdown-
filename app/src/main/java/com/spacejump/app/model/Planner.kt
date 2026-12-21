@@ -24,14 +24,20 @@ class OfflineException(message: String) : PlannerException(message)
 /** Used when no OpenRouter key is saved: built-in commands still work, anything else is explained. */
 class NoKeyPlanner : Planner {
     override val name: String = "built-in commands"
+    override fun unavailable(): String = REASON
     override suspend fun plan(request: PlanRequest, onMove: suspend (Move) -> Unit) {
-        throw OfflineException("No OpenRouter key saved, so only built-in commands work")
+        throw OfflineException(REASON)
+    }
+
+    companion object {
+        const val REASON = "The AI assistant is off, so only phone commands work"
     }
 }
 
 /** Fails at once without internet instead of waiting for timeouts, so the user hears why straight away. */
 class OnlineOnlyPlanner(private val inner: Planner, private val online: () -> Boolean) : Planner {
     override val name: String get() = inner.name
+    override fun unavailable(): String? = if (!online()) "No internet, so only built-in commands work" else inner.unavailable()
     override suspend fun warm() { if (online()) inner.warm() }
     override suspend fun plan(request: PlanRequest, onMove: suspend (Move) -> Unit) {
         if (!online()) throw OfflineException("No internet, so only built-in commands work")
@@ -41,6 +47,9 @@ class OnlineOnlyPlanner(private val inner: Planner, private val online: () -> Bo
 
 interface Planner {
     val name: String
+
+    /** Why the AI can't be asked right now (off, no key, cooling down), or null when it can. Free to call. */
+    fun unavailable(): String? = null
     suspend fun plan(request: PlanRequest, onMove: suspend (Move) -> Unit)
 
     /** Opens the connection ahead of the first request, so that request doesn't wait for it. */
@@ -67,20 +76,26 @@ class OpenRouterPlanner(private val modelId: String, private val apiKey: String)
     private class Retryable(message: String) : Exception(message)
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * One request per call: failures are never retried, to keep costs predictable. The only
+     * second request is when the model refuses screenshots, and then it is asked once with text.
+     */
     override suspend fun plan(request: PlanRequest, onMove: suspend (Move) -> Unit) {
         var produced = false
         val counting: suspend (Move) -> Unit = { produced = true; onMove(it) }
-        for (n in 1..3) {
+        try {
+            attempt(request, counting)
+        } catch (e: Retryable) {
+            if (produced || sendsImages || !(e.message ?: "").contains("text only")) throw PlannerException(e.message ?: "$name failed")
             try {
                 attempt(request, counting)
-                return
-            } catch (e: Retryable) {
-                if (produced || n == 3) throw PlannerException(e.message ?: "$name failed")
-                delay(400L * n)
+            } catch (again: Retryable) {
+                throw PlannerException(again.message ?: "$name failed")
             }
         }
     }
@@ -201,6 +216,7 @@ class BackedUpPlanner(
     override val name: String get() = main.name
 
     override suspend fun warm() = main.warm()
+    override fun unavailable(): String? = main.unavailable()
 
     override suspend fun plan(request: PlanRequest, onMove: suspend (Move) -> Unit) {
         var produced = false
@@ -212,6 +228,8 @@ class BackedUpPlanner(
             if (produced || backup == null) throw e
             // The backup uses the same OpenRouter account, so it can't help when credits ran out.
             if (e.message?.contains("credits are too low") == true) throw e
+            // Without a network, or with a bad key, the backup would fail the same way.
+            if (CostGuard.isNetwork(e.message) || CostGuard.isAccount(e.message)) throw e
             note("Main model ${main.name} failed (${e.message?.substringAfter(": ")?.take(80)}), asking the backup ${backup.name}")
             backup.plan(request, onMove)
         }

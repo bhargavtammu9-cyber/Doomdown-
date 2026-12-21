@@ -82,4 +82,12 @@ class AppSettings(context: Context) {
         get() = prefs.getString("wake_phrase", com.spacejump.app.agent.WakeWord.DEFAULT)?.takeIf { it.isNotBlank() }
             ?: com.spacejump.app.agent.WakeWord.DEFAULT
         set(value) = prefs.edit().putString("wake_phrase", value.trim()).apply()
+
+    /**
+     * The optional AI assistant (OpenRouter, paid per request). Off by default: built-in phone
+     * commands never need it, and nothing is sent to the AI unless the user switches it on.
+     */
+    var aiEnabled: Boolean
+        get() = prefs.getBoolean("ai_enabled", false)
+        set(value) = prefs.edit().putBoolean("ai_enabled", value).apply()
 }

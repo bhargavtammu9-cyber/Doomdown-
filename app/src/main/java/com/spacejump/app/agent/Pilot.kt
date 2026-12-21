@@ -43,7 +43,8 @@ class Pilot(
         const val MAX_ROUNDS = 20
         /** Rounds in a row where the screen didn't change at all before the mission gives up. */
         const val MAX_STUCK_ROUNDS = 3
-        const val MAX_EARLY_ROUNDS = 4
+        /** No AI rounds while the user is still talking: each would be a paid request for half a sentence. */
+        const val MAX_EARLY_ROUNDS = 0
         const val MAX_MOVES = 30
         const val COUNTDOWN_SECONDS = 3
         const val AMEND_WINDOW_MS = 6000L
@@ -200,11 +201,8 @@ class Pilot(
             } else {
                 // Words while a task runs: freeze it until the sentence is complete.
                 if (running != null) hushNow(MAX_HUSH_MS)
-                if (Words.of(heard).size >= MIN_WORDS_TO_START && QuickCommand.match(heard) == null &&
-                    !StatusQuestion.matches(heard) && !Utterance.startsAsQuestion(heard)
-                ) {
-                    begin(heard, final = false)
-                }
+                // A task starts only from a finished sentence: half-heard words never start
+                // anything, so one sentence can't run twice or reach the AI early.
             }
             tick()
             return
@@ -635,11 +633,16 @@ class Pilot(
             say(if (e.title == "Gave up") "I couldn't get that done, so I stopped. Tell me another way to try." else e.message ?: "")
             fail(m, e.title, e.message ?: "")
         } catch (e: com.spacejump.app.model.OfflineException) {
+            val why = e.message.orEmpty()
             say(
-                if (e.message?.contains("key") == true) "I need an OpenRouter key for that. I can still open apps, scroll, go back or go home."
-                else "No internet right now. I can still open apps, scroll, go back or go home."
+                when {
+                    why.contains("internet") || why.contains("reached") -> "No internet right now. I can still open apps, scroll, go back or go home."
+                    why.contains("limit") -> "That's enough AI requests for this minute. Phone commands still work."
+                    why.contains("account") -> "The AI account isn't working. Phone commands still work."
+                    else -> "That needs the AI assistant, which is off. I can open apps, scroll, go back or go home."
+                }
             )
-            fail(m, "Offline", e.message ?: "")
+            fail(m, "Local only", why)
         } catch (e: PlannerException) {
             say(if (e.message?.contains("credits") == true) "Your OpenRouter credits are too low, so I can't think right now." else "I couldn't reach the AI just now.")
             fail(m, "Model problem", e.message ?: "")
@@ -670,9 +673,18 @@ class Pilot(
 
     private suspend fun fly(m: Mission) {
         val budget = Budget()
+        // Wait for the end of the sentence before doing anything.
+        while (!m.final) awaitSpeech()
+        val fast = m.fast
         m.fast?.let { ask ->
             m.fast = null
             if (quickPath(m, ask, budget)) return
+        }
+        // Not a built-in command. Only now is the AI considered, and only if it is switched on,
+        // has a key, is reachable and within its limits; this check itself costs nothing.
+        planner.unavailable()?.let { why ->
+            if (fast is FastPath.Ask.Open) throw HandBack("I couldn't find an app called ${fast.app} on this phone.")
+            throw com.spacejump.app.model.OfflineException(why)
         }
         var rounds = 0
         var earlyRounds = 0
@@ -749,13 +761,16 @@ class Pilot(
             is FastPath.Ask.Search -> ask.app
         }
         val apps = appList ?: phone.installedApps().also { appList = it }
-        if (apps.isNotEmpty() && AppMatch.find(name, apps) !is AppMatch.Result.Found) {
-            log("Quick path: \u201C$name\u201D isn't an app on this phone, asking the model")
+        val found = if (apps.isEmpty()) null else (AppMatch.find(name, apps) as? AppMatch.Result.Found)?.app
+        if (apps.isNotEmpty() && found == null) {
+            log("Quick path: \u201C$name\u201D isn't an app on this phone")
             return false
         }
+        // Launch by the app's real name, so "యూట్యూబ్" opens YouTube.
+        val label = found?.label ?: name
         val move = when (ask) {
-            is FastPath.Ask.Open -> Move.Launch(ask.app)
-            is FastPath.Ask.Search -> Move.Search(ask.app, ask.query)
+            is FastPath.Ask.Open -> Move.Launch(label)
+            is FastPath.Ask.Search -> Move.Search(label, ask.query)
         }
         log("Quick: ${MoveCodec.encode(move)}")
         show(AgentStatus(Phase.ACTING, move.label, m.hearing))
@@ -768,7 +783,7 @@ class Pilot(
         log("Quick path: ${if (ok) "done" else "didn't work, asking the model"} in ${secs(now() - started)}")
         if (!ok) return false
         m.note = when (ask) {
-            is FastPath.Ask.Open -> "Opened ${ask.app}"
+            is FastPath.Ask.Open -> "Opened $label"
             is FastPath.Ask.Search -> "Searched ${ask.app} for \u201C${ask.query}\u201D"
         }
         return true

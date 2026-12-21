@@ -1,7 +1,11 @@
 <resources>
     <string name="app_name">DOOMDOWN</string>
-    <string name="channel_name">DOOMDOWN voice session</string>
-    <string name="notification_text">Listening. Say what to do on your phone.</string>
     <string name="accessibility_description">DOOMDOWN reads what is on your screen and taps, types and scrolls for you when you ask it to by voice. Screenshots and the list of on-screen items are sent to the AI model you chose on OpenRouter, only while it works on something you asked for.</string>
-    <string name="notification_wake_text">Hands-free: waiting for “%1$s”. Tap Stop to turn listening off.</string>
+    <string name="channel_name">Listening (silent)</string>
+    <string name="channel_description">Required by Android while DOOMDOWN uses the microphone. Silent, with a Stop button.</string>
+    <string name="notes_channel_name">DOOMDOWN notes</string>
+    <string name="notification_title">DOOMDOWN is listening</string>
+    <string name="notification_text">Tap Stop to turn the microphone off.</string>
+    <string name="notification_wake_title">DOOMDOWN Hands-free is active</string>
+    <string name="notification_wake_text">Waiting for “%1$s”. Tap Stop to turn it off.</string>
 </resources>

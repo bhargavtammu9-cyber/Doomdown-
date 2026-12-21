@@ -27,6 +27,9 @@ object Setup {
     fun micAllowed(context: Context) =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    fun notificationsAllowed(context: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     fun keySaved(secrets: SecretStore) = secrets.openRouterKey.isNotBlank()
 
     fun missing(context: Context, secrets: SecretStore): List<String> = buildList {

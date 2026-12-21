@@ -37,7 +37,14 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var modelRows: LinearLayout
     private lateinit var helpRows: LinearLayout
 
-    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { render() }
+    private lateinit var voiceRows: LinearLayout
+    private lateinit var phoneRows: LinearLayout
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) toast("Without the microphone DOOMDOWN can't hear you. You can allow it in App info.")
+        render()
+    }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,10 +52,22 @@ class SettingsActivity : AppCompatActivity() {
         settings = AppSettings(this)
         secrets = SecretStore(this)
         setupRows = findViewById(R.id.setup_rows)
+        voiceRows = findViewById(R.id.voice_rows)
         modelRows = findViewById(R.id.model_rows)
+        phoneRows = findViewById(R.id.phone_rows)
         helpRows = findViewById(R.id.help_rows)
         findViewById<ImageButton>(R.id.back).setOnClickListener { finish() }
         findViewById<TextView>(R.id.version).text = "DOOMDOWN ${BuildConfig.VERSION_NAME}"
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SessionBus.appVisible.value = true
+    }
+
+    override fun onStop() {
+        SessionBus.appVisible.value = false
+        super.onStop()
     }
 
     override fun onResume() {
@@ -60,35 +79,119 @@ class SettingsActivity : AppCompatActivity() {
         setupRows.removeAllViews()
         val accessibility = Setup.accessibilityOn()
         val mic = Setup.micAllowed(this)
-        val key = secrets.openRouterKey
+        val notifications = Setup.notificationsAllowed(this)
         val stuck = Setup.accessibilityStuck(this)
-        setupRows.addView(row("Accessibility", if (accessibility) "On" else if (stuck) "Not working · Fix" else "Turn on", done = accessibility) {
+        setupRows.addView(row("Accessibility", if (accessibility) "On" else if (stuck) "Not working \u00B7 Fix" else "Turn on", done = accessibility) {
             if (stuck) explainStuck() else startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         setupRows.addView(row("Microphone", if (mic) "Allowed" else "Allow", done = mic) {
             if (mic) openAppSettings() else askMic.launch(Manifest.permission.RECORD_AUDIO)
         })
-        setupRows.addView(row("OpenRouter key", if (key.isBlank()) "Add" else "Saved · sk-or-…${key.takeLast(4)}", done = key.isNotBlank()) {
-            editKey()
+        setupRows.addView(row("Notifications", if (notifications) "Allowed" else "Allow", done = notifications) {
+            if (notifications || android.os.Build.VERSION.SDK_INT < 33) openNotificationSettings()
+            else askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         })
+
+        voiceRows.removeAllViews()
+        voiceRows.addView(row("Speech language", Names.language(settings.language)) { pickLanguage() })
+        voiceRows.addView(row("Wake phrase", settings.wakePhrase) { editWakePhrase() })
+        voiceRows.addView(row("Offline speech", offlineSpeech()) { explainOfflineSpeech() })
 
         modelRows.removeAllViews()
-        modelRows.addView(row("Main", Names.model(settings.primaryModel)) { pickModel(main = true) })
-        modelRows.addView(row("Backup", Names.model(settings.fallbackModel)) { pickModel(main = false) })
-        modelRows.addView(row("Speech language", Names.language(settings.language)) { pickLanguage() })
-        modelRows.addView(row("Wake phrase", settings.wakePhrase) { editWakePhrase() })
+        val key = secrets.openRouterKey
+        val aiOn = settings.aiEnabled && key.isNotBlank()
+        modelRows.addView(row("AI assistant", if (aiOn) "On \u00B7 paid" else if (settings.aiEnabled) "On \u00B7 needs a key" else "Off \u00B7 free") { toggleAi() })
+        modelRows.addView(row("OpenRouter key", if (key.isBlank()) "Not set" else "Saved \u00B7 \u2026${key.takeLast(4)}") { editKey() })
+        if (settings.aiEnabled) {
+            modelRows.addView(row("Main model", Names.model(settings.primaryModel)) { pickModel(main = true) })
+            modelRows.addView(row("Backup model", Names.model(settings.fallbackModel)) { pickModel(main = false) })
+        }
+
+        phoneRows.removeAllViews()
         val power = getSystemService(android.os.PowerManager::class.java)
         val unrestricted = power?.isIgnoringBatteryOptimizations(packageName) == true
-        modelRows.addView(row("Battery", if (unrestricted) "Unrestricted" else "Optimized") { explainBattery() })
+        phoneRows.addView(row("Battery", if (unrestricted) "Unrestricted" else "Optimized", done = unrestricted) { explainBattery() })
+        phoneRows.addView(row("Background & autostart", "Open") { openAutostart() })
 
         helpRows.removeAllViews()
-        helpRows.addView(row("Permissions and privacy", "How DOOMDOWN uses them") { explainPermissions() })
-        helpRows.addView(row("Session log", "For bug reports") { showLog() })
+        helpRows.addView(row("Permissions and privacy", "How they're used") { explainPermissions() })
+        helpRows.addView(row("Session log", "Recent activity") { showLog() })
         val crash = com.spacejump.app.DoomdownApp.crashFile(this)
-        if (crash.exists()) helpRows.addView(row("Last crash", "Copy and send it to the developer") { showCrash() })
-        helpRows.addView(row("Report a problem", "GitHub") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bhargavtammu9-cyber/Doomdown-/issues")))
-        })
+        if (crash.exists()) helpRows.addView(row("Last crash", "View and copy") { showCrash() })
+    }
+
+    private fun toggleAi() {
+        if (settings.aiEnabled) {
+            settings.aiEnabled = false
+            toast("AI assistant off. Phone commands still work, free.")
+            render()
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Turn on the AI assistant?")
+            .setMessage(
+                "Phone commands (open apps, back, home, scroll, stop) never use the AI.\n\n" +
+                    "With the AI on, questions and complex tasks are sent to OpenRouter with the current screen. " +
+                    "Each request costs credits on your OpenRouter account, and needs internet. Requests are limited " +
+                    "to a few a minute, and failed requests are not retried.\n\nTakes effect the next time listening starts."
+            )
+            .setPositiveButton("Turn on") { _, _ ->
+                settings.aiEnabled = true
+                if (secrets.openRouterKey.isBlank()) editKey() else render()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun offlineSpeech(): String {
+        val available = android.os.Build.VERSION.SDK_INT >= 31 &&
+            android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        return if (available) "Available" else "Not on this phone"
+    }
+
+    private fun explainOfflineSpeech() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Offline speech")
+            .setMessage(
+                "DOOMDOWN uses your phone's offline speech recognizer first, so your voice stays on the phone. " +
+                    "If the offline language pack for ${Names.language(settings.language)} isn't installed, it uses " +
+                    "the phone's online recognizer instead, which needs internet.\n\n" +
+                    "To add a pack: phone Settings \u2192 System \u2192 Languages \u2192 Speech / Voice input \u2192 " +
+                    "Offline speech recognition, then download English and Telugu if offered."
+            )
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } catch (e: Exception) {
+            openAppSettings()
+        }
+    }
+
+    /**
+     * vivo / iQOO phones keep their own list of apps allowed to run in the background. There is no
+     * public API for it, so try their known screens and fall back to the app's own settings.
+     */
+    private fun openAutostart() {
+        val candidates = listOf(
+            android.content.ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            android.content.ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            android.content.ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+        )
+        for (c in candidates) {
+            try {
+                startActivity(Intent().setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                toast("Allow DOOMDOWN here")
+                return
+            } catch (e: Exception) {
+                // Not on this phone: try the next.
+            }
+        }
+        toast("Open Battery, then allow background activity for DOOMDOWN")
+        openAppSettings()
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -251,8 +354,8 @@ class SettingsActivity : AppCompatActivity() {
                     "Notifications: shows that DOOMDOWN is listening, with a Stop button.\n\n" +
                     "Accessibility: to read the screen and tap, type and scroll for you. It never unlocks the phone or " +
                     "enters passwords or PINs, and it counts down before sending, paying, calling or deleting so you can say stop.\n\n" +
-                    "AI: what you ask and the current screen go to the OpenRouter model you chose, only while it works " +
-                    "on a request. Your key is stored encrypted on this phone. Without a key, built-in commands still work."
+                    "AI assistant: off unless you turn it on. Phone commands never use it. When it's on, what you ask and the " +
+                    "current screen go to your OpenRouter model, only for requests that need it. Your key is stored encrypted on this phone."
             )
             .setPositiveButton("Close", null)
             .show()

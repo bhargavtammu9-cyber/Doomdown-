@@ -112,12 +112,14 @@ class PilotTest {
         }
         session(phone, planner) { pilot, logs ->
             pilot.onHeard("I just wanted to open the", final = true)
-            waitUntil { planner.requests.isNotEmpty() }
-            delay(50)
+            delay(300)
+            // Nothing is asked of the AI while the sentence is unfinished: that would be a paid request.
+            assertTrue(planner.requests.isEmpty())
             pilot.onHeard("YouTube", final = false)
             pilot.onHeard("YouTube", final = true)
             waitUntil { logs.any { it.startsWith("Done") } }
             assertEquals(listOf<Move>(Move.Launch("YouTube")), phone.other)
+            assertEquals(1, planner.requests.size)
             assertFalse(logs.any { it.startsWith("Answer:") })
             assertEquals("I just wanted to open the YouTube", planner.requests.last().goal)
             assertFalse(planner.requests.last().speaking)

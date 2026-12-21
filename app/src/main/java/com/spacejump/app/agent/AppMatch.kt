@@ -20,17 +20,23 @@ object AppMatch {
         "com.google.android.apps.nbu.paisa.user" to setOf("googlepay", "gpay", "gpe", "tez"),
         "com.android.vending" to setOf("playstore", "googleplay", "googleplaystore", "play"),
         "com.google.android.apps.maps" to setOf("googlemaps", "googlemap", "maps", "map"),
-        "com.whatsapp" to setOf("whatsapp", "watsapp", "whatsup"),
+        "com.whatsapp" to setOf("whatsapp", "watsapp", "whatsup", "vatsap"),
+        "com.android.chrome" to setOf("chrome", "krom", "googlechrome", "browser"),
+        "com.instagram.android" to setOf("instagram", "insta"),
+        "com.android.settings" to setOf("settings", "setting", "setings"),
+        "com.android.camera" to setOf("camera"),
+        "com.google.android.gm" to setOf("gmail", "mail"),
         "com.phonepe.app" to setOf("phonepe", "phonepay"),
         "net.one97.paytm" to setOf("paytm", "paytym"),
-        "com.google.android.youtube" to setOf("youtube", "yt"),
+        "com.google.android.youtube" to setOf("youtube", "yt", "yutyub"),
         "com.google.android.dialer" to setOf("phone", "dialer", "phoneapp"),
     )
 
     /** Words people add after an app's name that aren't part of it. */
     private val trailing = setOf("app", "apps", "application", "map", "please", "bro", "now")
 
-    fun find(said: String, apps: List<App>): Result {
+    fun find(spoken: String, apps: List<App>): Result {
+        val said = Telugu.toLatin(spoken)
         val words = Words.of(said)
         if (words.isEmpty() || apps.isEmpty()) return Result.None
         val tries = buildList {
@@ -50,8 +56,8 @@ object AppMatch {
     }
 
     /** The installed apps whose names are nearest to any word or pair of words in [text]. */
-    fun nearest(text: String, apps: List<App>, limit: Int): List<App> {
-        val words = Words.of(text)
+    fun nearest(spoken: String, apps: List<App>, limit: Int): List<App> {
+        val words = Words.of(Telugu.toLatin(spoken))
         if (words.isEmpty()) return emptyList()
         val grams = buildList {
             for (n in 1..3) for (i in 0..words.size - n) add(words.subList(i, i + n).joinToString(""))
@@ -66,7 +72,8 @@ object AppMatch {
 
     private fun exact(want: String, apps: List<App>): Result? {
         if (want.isEmpty()) return null
-        apps.firstOrNull { aliases[it.pkg]?.contains(want) == true }?.let { return Result.Found(it) }
+        val heard = sound(want)
+        apps.firstOrNull { app -> aliases[app.pkg]?.any { it == want || sound(it) == heard } == true }?.let { return Result.Found(it) }
         val ranked = apps.mapNotNull { app ->
             val have = squash(app.label)
             val score = when {
@@ -116,12 +123,15 @@ object AppMatch {
         for ((from, to) in singles) t = t.replace(from, to)
         val out = StringBuilder()
         for (c in t) if (out.isEmpty() || out.last() != c) out.append(c)
+        // A silent final "e" ("youtube", "chrome") isn't said.
+        if (out.length > 3 && out.last() == 'e') out.setLength(out.length - 1)
         return out.toString()
     }
 
     private val digraphs = listOf(
         "ch" to "c", "sh" to "s", "th" to "t", "dh" to "d", "bh" to "b", "kh" to "k", "gh" to "g",
         "ph" to "f", "ck" to "k", "ee" to "i", "ea" to "i", "oo" to "u", "ou" to "u",
+        "aa" to "a", "ii" to "i", "uu" to "u", "c" to "k",
     )
     private val singles = listOf("w" to "v", "y" to "i", "z" to "s", "q" to "k")
 
