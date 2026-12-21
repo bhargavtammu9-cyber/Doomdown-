@@ -19,6 +19,14 @@ android {
 
     val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
     signingConfigs {
+        // A fixed, public debug key kept in the repository, so every CI build can be installed over
+        // the previous one. It is only for debug builds and protects nothing secret.
+        getByName("debug") {
+            storeFile = file("doomdown-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystorePath != null) {
             create("ci") {
                 storeFile = file(keystorePath)

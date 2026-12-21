@@ -12,3 +12,4 @@
 /signing/
 *.jks
 *.keystore
+!/app/doomdown-debug.keystore

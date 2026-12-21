@@ -140,6 +140,11 @@ class MainActivity : AppCompatActivity() {
     private fun begin(wake: Boolean): Boolean {
         val missing = Setup.missing(this, secrets)
         if (missing.isNotEmpty()) {
+            if (Setup.accessibilityStuck(this)) {
+                Toast.makeText(this, "Accessibility shows Not working. Open Settings → Accessibility, then turn DOOMDOWN off and on.", Toast.LENGTH_LONG).show()
+                openSettings()
+                return false
+            }
             Toast.makeText(this, "Finish setup first: ${missing.first()}", Toast.LENGTH_SHORT).show()
             openSettings()
             return false

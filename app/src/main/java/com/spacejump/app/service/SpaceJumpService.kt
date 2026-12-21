@@ -58,6 +58,7 @@ class SpaceJumpService : AccessibilityService() {
         private const val IDLE_STOP_MS = 5 * 60_000L
         /** The banner warns this long before the idle stop. */
         private const val IDLE_WARN_MS = 30_000L
+        private const val RESUMING = "resuming_hands_free"
     }
 
     private var scope: CoroutineScope? = null
@@ -86,21 +87,49 @@ class SpaceJumpService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         SessionBus.serviceConnected.value = true
-        registerReceiver(stopReceiver, IntentFilter(ACTION_STOP), Context.RECEIVER_NOT_EXPORTED)
-        // Hands-free was on before (a restart or reboot): pick it up again if Android allows it.
-        if (AppSettings(this).wakeMode &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        ) {
+        try {
+            registerReceiver(stopReceiver, IntentFilter(ACTION_STOP), Context.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            SessionBus.add("Couldn't register the Stop button: ${e.message}")
+        }
+        resumeHandsFree()
+    }
+
+    /**
+     * Hands-free was on before (a restart or reboot): pick it up again shortly after connecting, if
+     * Android allows it. If the last attempt crashed the app, hands-free is turned off instead, so
+     * the accessibility service can't get stuck in a crash loop.
+     */
+    private fun resumeHandsFree() {
+        val settings = AppSettings(this)
+        val prefs = getSharedPreferences("service", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(RESUMING, false)) {
+            prefs.edit().putBoolean(RESUMING, false).commit()
+            settings.wakeMode = false
+            SessionBus.add("Hands-free was turned off because it failed to start last time")
+            return
+        }
+        if (!settings.wakeMode || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        android.os.Handler(mainLooper).postDelayed({
+            if (instance !== this || pilot != null) return@postDelayed
+            prefs.edit().putBoolean(RESUMING, true).commit()
             try {
-                startSession(wake = true)
+                startSession(wake = true)?.let { SessionBus.add("Couldn't resume hands-free: $it") }
             } catch (e: Exception) {
                 SessionBus.add("Couldn't resume hands-free listening: ${e.message}")
+                stopSession()
             }
-        }
+            // Survived the start: clear the marker after a moment.
+            android.os.Handler(mainLooper).postDelayed({ prefs.edit().putBoolean(RESUMING, false).apply() }, 10_000)
+        }, 1_500)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        phone?.noteEvent()
+        try {
+            phone?.noteEvent()
+        } catch (e: Exception) {
+            // A bad event must never take the service down.
+        }
     }
 
     override fun onInterrupt() = Unit

@@ -61,8 +61,9 @@ class SettingsActivity : AppCompatActivity() {
         val accessibility = Setup.accessibilityOn()
         val mic = Setup.micAllowed(this)
         val key = secrets.openRouterKey
-        setupRows.addView(row("Accessibility", if (accessibility) "On" else "Turn on", done = accessibility) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        val stuck = Setup.accessibilityStuck(this)
+        setupRows.addView(row("Accessibility", if (accessibility) "On" else if (stuck) "Not working · Fix" else "Turn on", done = accessibility) {
+            if (stuck) explainStuck() else startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         setupRows.addView(row("Microphone", if (mic) "Allowed" else "Allow", done = mic) {
             if (mic) openAppSettings() else askMic.launch(Manifest.permission.RECORD_AUDIO)
@@ -83,6 +84,8 @@ class SettingsActivity : AppCompatActivity() {
         helpRows.removeAllViews()
         helpRows.addView(row("Permissions and privacy", "How DOOMDOWN uses them") { explainPermissions() })
         helpRows.addView(row("Session log", "For bug reports") { showLog() })
+        val crash = com.spacejump.app.DoomdownApp.crashFile(this)
+        if (crash.exists()) helpRows.addView(row("Last crash", "Copy and send it to the developer") { showCrash() })
         helpRows.addView(row("Report a problem", "GitHub") {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bhargavtammu9-cyber/Doomdown-/issues")))
         })
@@ -285,6 +288,49 @@ class SettingsActivity : AppCompatActivity() {
             .setPositiveButton("Copy") { _, _ ->
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DOOMDOWN log", text))
                 toast("Copied")
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun explainStuck() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Accessibility says \u201CNot working\u201D")
+            .setMessage(
+                "DOOMDOWN is switched on in Accessibility, but Android isn't running it. This usually happens " +
+                    "after installing a new version, or when the phone's battery saver closed it.\n\n" +
+                    "1. On the next screen, open DOOMDOWN and switch it OFF, then ON again.\n" +
+                    "2. If it comes back, set Battery to Unrestricted here, and allow Autostart / background " +
+                    "activity for DOOMDOWN in the phone's settings (often under Battery or App management).\n" +
+                    "3. Still not working? Restart the phone. If a \u201CLast crash\u201D entry appears in Settings, " +
+                    "copy it and send it to the developer."
+            )
+            .setPositiveButton("Open Accessibility") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showCrash() {
+        val file = com.spacejump.app.DoomdownApp.crashFile(this)
+        val text = if (file.exists()) file.readText() else "No crash saved."
+        val view = TextView(this).apply {
+            this.text = text
+            setTextIsSelectable(true)
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.text_secondary))
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Last crash")
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DOOMDOWN crash", text))
+                toast("Copied")
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                file.delete()
+                render()
             }
             .setNegativeButton("Close", null)
             .show()
